@@ -6,18 +6,17 @@
 
 <!-- simit:badges:end -->
 
-`visual-rubric` runs AI-assisted rubric checks against screenshots through
-`codex-acp`. It is intended for local visual UX review loops where deterministic
-tests can prove structure and screenshots can catch layout, hierarchy, and
-readability regressions.
+`visual-rubric` uses `codex-acp` for local, AI-assisted visual UX review.
+Deterministic tests verify structure; screenshot rubrics can catch layout,
+hierarchy, and readability regressions.
 
-The crate exposes:
+Library and CLI:
 
-- `evaluate_image_rubric_with_options` for one-off screenshot checks.
-- `evaluate_image_rubric_with_config` when callers need a custom `codex-acp`
+- `evaluate_image_rubric_with_options` for one-off checks.
+- `evaluate_image_rubric_with_config` for a custom `codex-acp`
   binary, environment, or working directory.
 - `evaluate_image_sequence_rubric_with_options` for ordered interaction
-  checkpoints; it bounds frame count and can require semantic before/after
+  checkpoints. It caps frames and can require semantic before/after
   transition assessment.
 - `RubricPool` for repeated checks with process reuse, retry backoff, quota
   detection, and worker recycling.
@@ -27,15 +26,12 @@ The crate exposes:
 - `visual-rubric` CLI for image checks, local static hosting, screenshot
   capture, and advisory audit reports.
 
-Feature flags:
+Feature flag: `fake-codex-acp` builds the `fake-codex-acp` test helper binary.
+The flag defaults to off and leaves the library API unchanged.
 
-- `fake-codex-acp` builds the `fake-codex-acp` test helper binary. It is off by
-  default and does not change the library API.
-
-Project-specific judgment belongs in the caller-provided `system_prompt`; the
-default prompt only covers generic screenshot breakage such as clipped text,
-overlapping controls, blank regions, illegible contrast, and visibly broken
-layout.
+Supply project criteria in `system_prompt`. The default covers only generic
+screenshot breakage such as clipped text, overlapping controls, blank regions,
+illegible contrast, and visibly broken layout.
 
 ```sh
 visual-rubric \
@@ -44,7 +40,7 @@ visual-rubric \
   --system-prompt "You are auditing a software project website install section."
 ```
 
-The same form is available as an explicit subcommand:
+The explicit subcommand takes the same options:
 
 ```sh
 visual-rubric image \
@@ -52,8 +48,8 @@ visual-rubric image \
   --question "Does the install section stay readable?"
 ```
 
-Ordered journeys are sent as one labelled multimodal request so the rubric can
-judge both the checkpoint states and the interaction between them:
+One labelled multimodal request lets the rubric assess both the ordered
+checkpoints and the interaction between them:
 
 ```sh
 visual-rubric sequence \
@@ -62,14 +58,13 @@ visual-rubric sequence \
   --question "Did opening Settings produce the expected usable panel?"
 ```
 
-The sequence policy defaults to eight frames with transition assessment enabled.
-Home Manager/Infernix deployments emit the same policy under `[sequence]` in
-`~/.config/visual-rubric/config.toml`; `--max-frames` can override the bound
-for a local run, while `--no-require-transition` is intended only for a
-single-state diagnostic.
+The default sequence limit is eight frames with transition assessment enabled.
+Home Manager/Infernix deployments write those defaults under `[sequence]` in
+`~/.config/visual-rubric/config.toml`. Override the limit locally with
+`--max-frames`; use `--no-require-transition` only for single-state diagnostics.
 
 For generated assets, callers can keep project-specific discovery downstream
-and let the crate own generic batch mechanics:
+and use the crate for batching:
 
 ```rust
 use visual_rubric::{
@@ -91,8 +86,8 @@ let report = BatchRubricRun::new(BatchRubricConfig {
 .run(&changes);
 ```
 
-For local website iteration, serve a static directory, capture browser
-screenshots, and write a report:
+Iterate locally: serve a static directory, capture browser screenshots,
+and write a report:
 
 ```sh
 visual-rubric audit \
@@ -108,11 +103,11 @@ visual-rubric audit \
   --report target/visual-rubric/report.json
 ```
 
-Audit reports are versioned JSON. They include an aggregate status, capture URL,
-elapsed time, effective high-level options, and one rubric result per screenshot.
-Use `--fail-on-rubric` when CI should fail on rubric failures or rubric errors.
+Versioned JSON audit reports include aggregate status, capture URL, elapsed
+time, effective high-level options, and one rubric result per screenshot.
+Use `--fail-on-rubric` to fail CI on rubric failures or rubric errors.
 
-For a versioned browser matrix, `capture` keeps one Chromium session and writes
+`capture` uses one Chromium session for a versioned browser matrix and writes
 full-page/viewport images plus DOM, accessibility, readiness, console, and
 deterministic layout evidence:
 
@@ -127,10 +122,10 @@ visual-rubric capture \
   --fake-pass
 ```
 
-Use `--fake-pass` only when checking capture/report plumbing; it is not a
-semantic visual verdict.
+Use `--fake-pass` only to test capture/report plumbing, not for a semantic
+visual verdict.
 
-Calibration fixtures can then be checked without a model call:
+Then check calibration fixtures without a model call:
 
 ```sh
 visual-rubric calibrate \
@@ -139,11 +134,11 @@ visual-rubric calibrate \
   --report target/visual/deterministic_report.json
 ```
 
-The deterministic gate catches declared DOM/layout/runtime classes; it
-complements, rather than replaces, semantic screenshot review.
+The deterministic gate catches declared DOM/layout/runtime classes and
+complements semantic screenshot review without replacing it.
 
-For Home Manager-managed setups, keep backend selection in
-`~/.config/visual-rubric/config.toml` and run:
+With Home Manager, select the backend in
+`~/.config/visual-rubric/config.toml`, then run:
 
 ```sh
 visual-rubric configured \
@@ -155,7 +150,7 @@ Set `mode = "direct"` for direct `codex-acp` screenshot review, or
 `mode = "pipeline"` for Qwen3-VL extraction followed by ACP rubric scoring.
 `--mode direct` and `--mode pipeline` override the TOML mode for one run.
 
-For manual inspection without rubric evaluation:
+Inspect the site manually without rubric evaluation:
 
 ```sh
 visual-rubric serve --root website/public --port 1111
