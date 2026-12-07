@@ -73,7 +73,8 @@ can configure `[sequence]` defaults. Override the limit locally with
 `--max-frames`; use `--no-require-transition` only for single-state diagnostics.
 
 For generated assets, callers can keep project-specific discovery downstream
-and use the crate for batching (requires the `batch` feature):
+and use the crate for batching (requires the `batch` feature plus a direct
+`sha2` dependency for the hashing closure below):
 
 ```rust
 use sha2::{Digest, Sha256};
@@ -150,9 +151,8 @@ visual-rubric calibrate \
 The deterministic gate catches declared DOM/layout/runtime classes and
 complements semantic screenshot review without replacing it.
 
-Select the backend in `$XDG_CONFIG_HOME/visual-rubric/config.toml` (defaulting
-to `~/.config/visual-rubric/config.toml`) or `/etc/visual-rubric/config.toml`,
-then run:
+Select the backend in your `config.toml` (using the platform-specific config
+lookup order described above), then run:
 
 ```sh
 visual-rubric configured \
