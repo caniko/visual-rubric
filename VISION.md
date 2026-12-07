@@ -33,9 +33,11 @@ model-free deterministic gate.
   classification hooks.
 - **Plumbing is not a verdict.** As documented, `--fake-pass` and the fake ACP
   helper test capture and reporting, not semantic visual quality.
-- **Read-only agents.** The evaluator selects a supported read-only or plan
-  mode when advertised, does not approve permission requests, and does not
-  sandbox the backend.
+- **ACP mode negotiation.** Through ACP config options, the evaluator selects a
+  supported `read-only` or `plan` mode when advertised; legacy mode discovery
+  recognizes only `read-only`. When neither supported option is available, the
+  backend keeps its default mode. The evaluator does not approve permission
+  requests, and it does not sandbox the backend.
 - **Versioned reports.** Audit JSON records aggregate status, capture URL,
   elapsed time, requested model and effort, rubric flags, and one result per
   screenshot. `--fail-on-rubric` fails CI on rubric failures or rubric errors.

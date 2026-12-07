@@ -29,9 +29,11 @@ Library and CLI:
 Feature flags: the crate defaults to no features. `fake-codex-acp` builds the
 `fake-codex-acp` test helper binary and enables `codex-acp` (and transitively
 `pool`), exposing those image and pool APIs; the Rust batch example below
-additionally requires the `batch` feature. Building with `audit,pipeline` is
-sufficient to run all CLI examples below together (`audit` also enables
-`codex-acp`; individual subcommands may need fewer features).
+additionally requires the `batch` feature. Building with `audit,pipeline`
+enables all CLI examples below (`audit` also enables `codex-acp`; individual
+subcommands may need fewer features), while running them additionally requires
+Chromium for browser commands, the selected ACP backend for model checks, and
+`[vision].url` or `--vision-url` for configured pipeline mode.
 
 Supply project criteria in `system_prompt`. Custom prompts replace the entire
 default prompt, so include the JSON verdict contract (`verdict` as `pass` or
