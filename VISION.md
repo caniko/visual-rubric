@@ -55,9 +55,10 @@ model-free deterministic gate.
   evidence for a browser matrix.
 - Local static hosting (`serve`) and advisory audit reports; versioned coverage
   contracts for declared surfaces, transitions and exclusions.
-- Configured mode reading `$XDG_CONFIG_HOME/visual-rubric/config.toml`
-  (defaulting to `~/.config/visual-rubric/config.toml`) and then
-  `/etc/visual-rubric/config.toml`.
+- Configured mode reading the first existing config file (on Linux,
+  `$XDG_CONFIG_HOME/visual-rubric/config.toml`, defaulting to
+  `~/.config/visual-rubric/config.toml`, falling back to
+  `/etc/visual-rubric/config.toml` without layering).
 
 ## Non-goals
 

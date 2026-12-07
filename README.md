@@ -28,8 +28,10 @@ Library and CLI:
 
 Feature flags: the crate defaults to no features. `fake-codex-acp` builds the
 `fake-codex-acp` test helper binary and enables `codex-acp` (and transitively
-`pool`), exposing those library APIs. The CLI examples below require an
-`audit,pipeline` build (`audit` also enables `codex-acp`).
+`pool`), exposing those image and pool APIs; the Rust batch example below
+additionally requires the `batch` feature. Building with `audit,pipeline` is
+sufficient to run all CLI examples below together (`audit` also enables
+`codex-acp`; individual subcommands may need fewer features).
 
 Supply project criteria in `system_prompt`. Custom prompts replace the entire
 default prompt, so include the JSON verdict contract (`verdict` as `pass` or
@@ -63,25 +65,24 @@ visual-rubric sequence \
 ```
 
 The default sequence limit is eight frames with transition assessment enabled.
-On Linux, configuration is loaded from `$XDG_CONFIG_HOME/visual-rubric/config.toml`
-(defaulting to `~/.config/visual-rubric/config.toml`) and then
-`/etc/visual-rubric/config.toml`, where deployments can configure `[sequence]`
-defaults. Override the limit locally with `--max-frames`; use
-`--no-require-transition` only for single-state diagnostics.
+On Linux, configuration is loaded from the first existing file—checking
+`$XDG_CONFIG_HOME/visual-rubric/config.toml` (defaulting to
+`~/.config/visual-rubric/config.toml`) and falling back to
+`/etc/visual-rubric/config.toml` without layering or merging—where deployments
+can configure `[sequence]` defaults. Override the limit locally with
+`--max-frames`; use `--no-require-transition` only for single-state diagnostics.
 
 For generated assets, callers can keep project-specific discovery downstream
-and use the crate for batching:
+and use the crate for batching (requires the `batch` feature):
 
 ```rust
+use sha2::{Digest, Sha256};
 use visual_rubric::{
     AssetSnapshot, BatchRubricConfig, BatchRubricRun, PoolConfig, SelectionMode,
     diff_snapshots,
 };
 
-let sha256_hex = |bytes: &[u8]| -> String {
-    // Compute a content digest (for example with `sha2::Sha256`) so same-size edits are detected.
-    todo!("return lowercase hex SHA-256 of bytes")
-};
+let sha256_hex = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
 let before = AssetSnapshot::capture(["target/site/install.png"], sha256_hex)?;
 // ... regenerate target/site/install.png ...
 let after = AssetSnapshot::capture(["target/site/install.png"], sha256_hex)?;
