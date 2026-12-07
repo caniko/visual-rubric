@@ -10,10 +10,10 @@ agents.
 
 Structural tests can pass despite clipped text, overlapping controls, blank
 regions or unreadable contrast. Humans catch these, but not on every commit.
-`visual-rubric` turns a screenshot and written question into a bounded model
-call with a strict JSON verdict. For CI it adds process reuse, retries, quota
-detection, caching, ordered interaction steps and a model-free deterministic
-gate.
+`visual-rubric` sends a screenshot and written question to the model, requests
+JSON, and parses the response into a typed verdict. For CI it adds process
+reuse, retries, quota detection, caching, ordered interaction steps and a
+model-free deterministic gate.
 
 ## Principles
 
@@ -33,11 +33,12 @@ gate.
   classification hooks.
 - **Plumbing is not a verdict.** As documented, `--fake-pass` and the fake ACP
   helper test capture and reporting, not semantic visual quality.
-- **Read-only agents.** The evaluator chooses an advertised read-only or plan
-  mode and denies permission requests; it does not grant write access.
+- **Read-only agents.** The evaluator selects a supported read-only or plan
+  mode when advertised, does not approve permission requests, and does not
+  sandbox the backend.
 - **Versioned reports.** Audit JSON records aggregate status, capture URL,
-  elapsed time, effective options and one result per screenshot.
-  `--fail-on-rubric` fails CI on rubric failures or rubric errors.
+  elapsed time, requested model and effort, rubric flags, and one result per
+  screenshot. `--fail-on-rubric` fails CI on rubric failures or rubric errors.
 
 ## Scope
 
@@ -54,8 +55,9 @@ gate.
   evidence for a browser matrix.
 - Local static hosting (`serve`) and advisory audit reports; versioned coverage
   contracts for declared surfaces, transitions and exclusions.
-- Home Manager-managed `configured` mode reading
-  `~/.config/visual-rubric/config.toml`.
+- Configured mode reading `$XDG_CONFIG_HOME/visual-rubric/config.toml`
+  (defaulting to `~/.config/visual-rubric/config.toml`) and then
+  `/etc/visual-rubric/config.toml`.
 
 ## Non-goals
 
@@ -71,13 +73,14 @@ gate.
 
 Version 0.4.0 added coverage contracts, the calibration corpus with browser
 capture, all-feature package checks and the MSRV check. It broke compatibility
-by removing the public ACP argument-building re-export. Unreleased work is
-fixing configured evaluations to preserve ACP launch arguments and model/effort
-settings, refreshing effort choices after model selection, and selecting an
-advertised read-only mode, including OpenCode's `plan` mode. Earlier additions
-include the capture pipeline with content-addressed verdict caching and
-calibration, ordered sequence evaluation, and rubric model configuration
-through ACP.
+by removing the public ACP argument-building re-export. Subsequent 0.4.x
+releases shipped fallback `opencode acp` launch (`0.4.3`), advertised model,
+effort and read-only mode negotiation including OpenCode's `plan` mode
+(`0.4.4`), and option refresh after model selection (`0.4.5`). Custom launch
+arguments remain separate: `configured --mode direct` still uses inferred
+arguments rather than `[rubric].args` or `--acp-arg`. Earlier additions include
+the capture pipeline with content-addressed verdict caching and calibration,
+ordered sequence evaluation, and rubric model configuration through ACP.
 
 ## Place in the fleet
 
