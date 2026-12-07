@@ -24,9 +24,9 @@ model-free deterministic gate.
   `anomalies`) so callers branch on a value, not prose.
 - **Caller-owned judgment.** The default prompt covers only generic breakage.
   Supply project standards in the system prompt, as the skill explains.
-- **One request per journey.** Each request sends a bounded count of labelled
-  multimodal frames so the rubric judges both checkpoints and the interaction
-  between them.
+- **Journey framing.** Direct ACP evaluation sends all labelled frames in one
+  multimodal request. Pipeline evaluation sends the frames to the vision model,
+  then scores the resulting description in a separate request.
 - **Process reuse and partial results.** `RubricPool` reuses processes, backs
   off, detects quota and recycles workers. `BatchRubricRun` selects changed
   assets, reports partial errors, captures ACP logs and supports issue

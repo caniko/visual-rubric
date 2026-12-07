@@ -76,7 +76,8 @@ can configure `[sequence]` defaults. Override the limit locally with
 
 For generated assets, callers can keep project-specific discovery downstream
 and use the crate for batching (requires the `batch` feature plus a direct
-`sha2` dependency for the hashing closure below):
+`sha2` dependency for the hashing closure below; with only the `batch` feature
+enabled, this example requires `opencode` on `PATH`):
 
 ```rust
 use sha2::{Digest, Sha256};
