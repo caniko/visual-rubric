@@ -226,3 +226,165 @@ fn worker_codex_home_is_seeded_from_source_home() {
     assert!(seeded_config.contains("seeded = true"));
     let _ = pool.shutdown();
 }
+
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    let proc_dir = format!("/proc/{pid}");
+    if std::path::Path::new("/proc").is_dir() {
+        return std::path::Path::new(&proc_dir).exists();
+    }
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[test]
+fn pool_submit_timeout_reaps_hung_worker_and_shuts_down() {
+    let Some(fake) = common::fake_codex_acp_binary() else {
+        eprintln!("skipping: fake-codex-acp feature is not enabled");
+        return;
+    };
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let image = common::write_fixture_png(&temp);
+    let pid_log = temp.path().join("pids.log");
+    let timeout = Duration::from_millis(250);
+    let pool = RubricPool::new(PoolConfig {
+        workers: 1,
+        max_retries: 1,
+        submit_timeout: timeout,
+        codex_acp_binary: fake,
+        extra_env: vec![
+            (
+                OsString::from("FAKE_CODEX_ACP_MODE"),
+                OsString::from("hang_prompt"),
+            ),
+            (
+                OsString::from("FAKE_CODEX_ACP_PID_LOG"),
+                pid_log.as_os_str().to_os_string(),
+            ),
+        ],
+        ..PoolConfig::default()
+    })
+    .expect("pool");
+
+    let start = std::time::Instant::now();
+    let err = pool
+        .submit(&image, "hang", RubricOptions::default())
+        .expect_err("hung prompt should time out");
+    assert_eq!(
+        err,
+        PoolError::Timeout {
+            worker_id: 0,
+            timeout,
+        }
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "submit timeout took too long: {:?}",
+        start.elapsed()
+    );
+    let stats = pool.shutdown();
+    assert_eq!(stats.completed, 0);
+    assert_eq!(stats.failures, 1);
+
+    #[cfg(unix)]
+    {
+        let pids = std::fs::read_to_string(&pid_log).expect("pid log");
+        let pid: u32 = pids
+            .lines()
+            .next()
+            .expect("recorded worker pid")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        assert!(
+            !process_exists(pid),
+            "timed-out worker pid {pid} should be reaped"
+        );
+    }
+}
+
+#[test]
+fn pool_startup_timeout_reaps_hung_worker() {
+    let Some(fake) = common::fake_codex_acp_binary() else {
+        eprintln!("skipping: fake-codex-acp feature is not enabled");
+        return;
+    };
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let pid_log = temp.path().join("init-pids.log");
+    let timeout = Duration::from_millis(250);
+    let start = std::time::Instant::now();
+    let err = RubricPool::new(PoolConfig {
+        workers: 1,
+        submit_timeout: timeout,
+        codex_acp_binary: fake,
+        extra_env: vec![
+            (
+                OsString::from("FAKE_CODEX_ACP_MODE"),
+                OsString::from("hang_init"),
+            ),
+            (
+                OsString::from("FAKE_CODEX_ACP_PID_LOG"),
+                pid_log.as_os_str().to_os_string(),
+            ),
+        ],
+        ..PoolConfig::default()
+    })
+    .expect_err("hung init should time out");
+    assert_eq!(
+        err,
+        PoolError::Timeout {
+            worker_id: 0,
+            timeout,
+        }
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "startup timeout took too long: {:?}",
+        start.elapsed()
+    );
+
+    #[cfg(unix)]
+    {
+        let pids = std::fs::read_to_string(&pid_log).expect("pid log");
+        let pid: u32 = pids
+            .lines()
+            .next()
+            .expect("recorded worker pid")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        assert!(
+            !process_exists(pid),
+            "timed-out startup worker pid {pid} should be reaped"
+        );
+    }
+}
+
+#[test]
+fn pool_handles_large_stderr_without_deadlock() {
+    let Some(fake) = common::fake_codex_acp_binary() else {
+        eprintln!("skipping: fake-codex-acp feature is not enabled");
+        return;
+    };
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let image = common::write_fixture_png(&temp);
+    let pool = RubricPool::new(PoolConfig {
+        workers: 1,
+        submit_timeout: Duration::from_secs(10),
+        codex_acp_binary: fake,
+        extra_env: vec![(
+            OsString::from("FAKE_CODEX_ACP_MODE"),
+            OsString::from("loud_stderr_pass"),
+        )],
+        ..PoolConfig::default()
+    })
+    .expect("pool");
+
+    let verdict = pool
+        .submit(&image, "loud stderr", RubricOptions::default())
+        .expect("large stderr must not deadlock");
+    assert_eq!(verdict.verdict, "pass");
+    let _ = pool.shutdown();
+}

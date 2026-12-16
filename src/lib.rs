@@ -218,6 +218,22 @@ pub fn evaluate_image_rubric_with_config(
     opts: RubricOptions,
     config: RubricRunConfig,
 ) -> Result<RubricVerdict, RubricError> {
+    evaluate_image_rubric_with_timeout(png_path, question, opts, config, acp::DEFAULT_ACP_TIMEOUT)
+}
+
+/// Evaluates a PNG with caller-provided model, runtime configuration, and ACP deadline.
+///
+/// # Errors
+///
+/// Returns [`RubricError`] for PNG IO, ACP timeout or crash, or verdict parsing failures.
+#[cfg(feature = "codex-acp")]
+pub fn evaluate_image_rubric_with_timeout(
+    png_path: &Path,
+    question: &str,
+    opts: RubricOptions,
+    config: RubricRunConfig,
+    timeout: std::time::Duration,
+) -> Result<RubricVerdict, RubricError> {
     let bytes = std::fs::read(png_path).map_err(|source| RubricError::ReadPng {
         path: png_path.to_path_buf(),
         source,
@@ -236,6 +252,7 @@ pub fn evaluate_image_rubric_with_config(
             .as_deref()
             .map_or(DEFAULT_SYSTEM_PROMPT, |system_prompt| system_prompt),
         &config,
+        timeout,
     )?;
 
     parse_verdict(&text).map_err(|source| RubricError::ParseVerdict { text, source })
@@ -556,17 +573,29 @@ fn run_codex_acp_rubric(
     effort: &str,
     system_prompt: &str,
     config: &RubricRunConfig,
+    timeout: std::time::Duration,
 ) -> Result<String, PoolError> {
-    let mut acp = AcpClient::spawn(
+    let deadline = std::time::Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(std::time::Instant::now);
+    let mut acp = AcpClient::spawn_with_timeout(
         &config.codex_acp_binary,
         &config.acp_args,
         &config.extra_env,
         config.cwd.as_deref(),
+        timeout,
+        usize::MAX,
     )?;
-    acp.start_session(config.cwd.as_deref(), Some(model), Some(effort))?;
+    acp.start_session_until(
+        config.cwd.as_deref(),
+        Some(model),
+        Some(effort),
+        deadline,
+        timeout,
+    )?;
 
     let prompt = format!("{system_prompt}\n\nQuestion: {question}");
-    acp.prompt_image(&prompt, b64_png)
+    acp.prompt_image_until(&prompt, b64_png, deadline, timeout)
 }
 
 #[cfg(feature = "codex-acp")]

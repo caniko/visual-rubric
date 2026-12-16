@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rand::RngExt as _;
 use tempfile::TempDir;
@@ -42,6 +42,7 @@ struct Job {
     png_path: PathBuf,
     question: String,
     options: RubricOptions,
+    deadline: Instant,
     reply: mpsc::Sender<Result<RubricVerdict, PoolError>>,
 }
 
@@ -139,10 +140,14 @@ impl RubricPool {
 
         let worker_id = self.next_live_worker()?;
         let (reply_tx, reply_rx) = mpsc::channel();
+        let deadline = Instant::now()
+            .checked_add(self.config.submit_timeout)
+            .unwrap_or_else(Instant::now);
         let job = Job {
             png_path: png_path.to_path_buf(),
             question: question.to_string(),
             options: merge_options(opts, &self.config.default_options),
+            deadline,
             reply: reply_tx,
         };
 
@@ -153,7 +158,11 @@ impl RubricPool {
                 message: "worker channel closed".to_string(),
             })?;
 
-        match reply_rx.recv_timeout(self.config.submit_timeout) {
+        match reply_rx.recv_timeout(
+            self.config
+                .submit_timeout
+                .saturating_add(Duration::from_secs(2)),
+        ) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => Err(PoolError::Timeout {
                 worker_id,
@@ -218,10 +227,17 @@ struct WorkerRuntime {
 
 impl Worker {
     fn run(self, ready: mpsc::Sender<Result<(), PoolError>>) {
-        let mut runtime = match self.spawn_runtime(&self.config.default_options) {
+        let startup_deadline = Instant::now()
+            .checked_add(self.config.submit_timeout)
+            .unwrap_or_else(Instant::now);
+        let mut runtime = match self.spawn_runtime(
+            &self.config.default_options,
+            startup_deadline,
+            self.config.submit_timeout,
+        ) {
             Ok(runtime) => {
                 let _ = ready.send(Ok(()));
-                runtime
+                Some(runtime)
             }
             Err(error) => {
                 self.mark_dead();
@@ -246,27 +262,74 @@ impl Worker {
 
     fn handle_job(
         &self,
-        runtime: &mut WorkerRuntime,
+        runtime: &mut Option<WorkerRuntime>,
         job: &Job,
     ) -> Result<RubricVerdict, PoolError> {
         let mut last_error = None;
         for attempt in 0..=self.config.max_retries {
-            if !runtime.matches_options(&job.options) {
-                self.recycle_runtime(runtime, &job.options)?;
+            if job
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .is_zero()
+            {
+                self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                return Err(PoolError::Timeout {
+                    worker_id: self.id,
+                    timeout: self.config.submit_timeout,
+                });
             }
 
-            match self.evaluate_once(runtime, job) {
+            let needs_recycle = match runtime.as_ref() {
+                Some(rt) => !rt.matches_options(&job.options),
+                None => true,
+            };
+            if needs_recycle {
+                if let Err(error) = self.recycle_runtime(
+                    runtime,
+                    &job.options,
+                    job.deadline,
+                    self.config.submit_timeout,
+                ) {
+                    if matches!(error, PoolError::Timeout { .. }) {
+                        self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                    }
+                    return Err(error);
+                }
+            }
+
+            let Some(active) = runtime.as_mut() else {
+                self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                return Err(PoolError::Spawn("worker runtime unavailable".to_string()));
+            };
+
+            match self.evaluate_once(active, job) {
                 Ok(verdict) => {
                     self.shared.completed.fetch_add(1, Ordering::AcqRel);
-                    runtime.prompts += 1;
-                    if runtime.prompts >= self.config.max_prompts_per_worker {
-                        self.recycle_runtime(runtime, &job.options)?;
+                    active.prompts += 1;
+                    if active.prompts >= self.config.max_prompts_per_worker {
+                        let recycle_deadline = Instant::now()
+                            .checked_add(self.config.submit_timeout)
+                            .unwrap_or_else(Instant::now);
+                        self.recycle_runtime(
+                            runtime,
+                            &job.options,
+                            recycle_deadline,
+                            self.config.submit_timeout,
+                        )?;
                     }
                     return Ok(verdict);
                 }
                 Err(PoolError::QuotaExceeded) => {
                     self.shared.failures.fetch_add(1, Ordering::AcqRel);
                     return Err(PoolError::QuotaExceeded);
+                }
+                Err(PoolError::Timeout { .. }) => {
+                    *runtime = None;
+                    self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                    return Err(PoolError::Timeout {
+                        worker_id: self.id,
+                        timeout: self.config.submit_timeout,
+                    });
                 }
                 Err(PoolError::RateLimited { retry_after }) => {
                     let delay =
@@ -279,12 +342,31 @@ impl Worker {
                     });
                     last_error = Some(PoolError::RateLimited { retry_after });
                     if attempt < self.config.max_retries {
+                        let remaining = job.deadline.saturating_duration_since(Instant::now());
+                        if delay >= remaining {
+                            self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                            return Err(PoolError::Timeout {
+                                worker_id: self.id,
+                                timeout: self.config.submit_timeout,
+                            });
+                        }
                         thread::sleep(delay);
                     }
                 }
                 Err(error) => {
                     last_error = Some(error);
-                    self.recycle_runtime(runtime, &job.options)?;
+                    *runtime = None;
+                    if let Err(recycle_err) = self.recycle_runtime(
+                        runtime,
+                        &job.options,
+                        job.deadline,
+                        self.config.submit_timeout,
+                    ) {
+                        if matches!(recycle_err, PoolError::Timeout { .. }) {
+                            self.shared.failures.fetch_add(1, Ordering::AcqRel);
+                        }
+                        return Err(recycle_err);
+                    }
                 }
             }
         }
@@ -305,22 +387,33 @@ impl Worker {
             .as_deref()
             .map_or(DEFAULT_SYSTEM_PROMPT, |system_prompt| system_prompt);
         let prompt = format!("{system_prompt}\n\nQuestion: {}", job.question);
-        let text = runtime.acp.prompt_image(&prompt, &b64)?;
+        let text = runtime.acp.prompt_image_until(
+            &prompt,
+            &b64,
+            job.deadline,
+            self.config.submit_timeout,
+        )?;
         parse_verdict(&text).map_err(|e| PoolError::ParseVerdict(format!("from {text:?}: {e}")))
     }
 
     fn recycle_runtime(
         &self,
-        runtime: &mut WorkerRuntime,
+        runtime: &mut Option<WorkerRuntime>,
         options: &RubricOptions,
+        deadline: Instant,
+        timeout: Duration,
     ) -> Result<(), PoolError> {
+        *runtime = None;
         self.shared.worker_recycles.fetch_add(1, Ordering::AcqRel);
         let mut last_error = None;
         for _ in 0..RECYCLE_SPAWN_ATTEMPTS {
-            match self.spawn_runtime(options) {
+            match self.spawn_runtime(options, deadline, timeout) {
                 Ok(new_runtime) => {
-                    *runtime = new_runtime;
+                    *runtime = Some(new_runtime);
                     return Ok(());
+                }
+                Err(error @ PoolError::Timeout { .. }) => {
+                    return Err(error);
                 }
                 Err(error) => {
                     last_error = Some(error);
@@ -331,7 +424,12 @@ impl Worker {
         Err(last_error.unwrap_or_else(|| PoolError::Spawn("recycle failed".to_string())))
     }
 
-    fn spawn_runtime(&self, options: &RubricOptions) -> Result<WorkerRuntime, PoolError> {
+    fn spawn_runtime(
+        &self,
+        options: &RubricOptions,
+        deadline: Instant,
+        timeout: Duration,
+    ) -> Result<WorkerRuntime, PoolError> {
         let mut env = self.config.extra_env.clone();
 
         let codex_home = self.maybe_seed_codex_home(&mut env)?;
@@ -339,8 +437,15 @@ impl Worker {
 
         let (model, effort) = self.resolve_model_effort(options);
         let acp_args = self.resolve_acp_args();
-        let mut acp = AcpClient::spawn(&self.config.codex_acp_binary, &acp_args, &env, None)?;
-        acp.start_session(None, Some(model), Some(effort))?;
+        let mut acp = AcpClient::spawn_with_timeout(
+            &self.config.codex_acp_binary,
+            &acp_args,
+            &env,
+            None,
+            timeout,
+            self.id,
+        )?;
+        acp.start_session_until(None, Some(model), Some(effort), deadline, timeout)?;
 
         Ok(WorkerRuntime {
             acp,
