@@ -14,6 +14,13 @@ fn main() {
             .open(path)
             .and_then(|mut file| writeln!(file, "spawn"));
     }
+    if let Ok(path) = std::env::var("FAKE_CODEX_ACP_PID_LOG") {
+        let _ = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| writeln!(file, "{}", std::process::id()));
+    }
     if let Ok(path) = std::env::var("FAKE_CODEX_ACP_ARG_LOG") {
         let _ = OpenOptions::new()
             .create(true)
@@ -77,6 +84,20 @@ fn main() {
         };
         let id = msg["id"].clone();
         let method = msg["method"].as_str().unwrap_or_default();
+        if mode == "loud_stderr_pass" {
+            let mut stderr = std::io::stderr().lock();
+            let chunk = [b'E'; 4096];
+            for _ in 0..72 {
+                let _ = stderr.write_all(&chunk);
+            }
+            let _ = stderr.flush();
+        }
+        if (mode == "hang_init" && method == "initialize")
+            || (mode == "hang_prompt" && method == "session/prompt")
+        {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            return;
+        }
         let response = match method {
             "initialize" => serde_json::json!({
                 "jsonrpc": "2.0",
@@ -149,6 +170,7 @@ fn main() {
             "session/prompt"
                 if model_switch
                     || mode == "pass"
+                    || mode == "loud_stderr_pass"
                     || mode == "fail"
                     || mode == "chunks"
                     || mode == "malformed" =>
